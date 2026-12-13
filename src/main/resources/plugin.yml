@@ -1,0 +1,15 @@
+name: AddEnchats
+version: 1.0.0
+main: com.zennbu.addenchats.AddEnchats
+api-version: '1.21.11'
+author: Zennbu
+description: Admin enchantment and armor trim editor
+commands:
+  adc:
+    description: Open AddEnchats admin menu
+    usage: /adc [reload|help|undo]
+    permission: addenchats.admin
+permissions:
+  addenchats.admin:
+    description: Access all AddEnchats admin tools
+    default: op
