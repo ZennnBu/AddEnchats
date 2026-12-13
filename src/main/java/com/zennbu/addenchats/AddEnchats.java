@@ -24,6 +24,11 @@ import java.util.logging.Level;
 
 public final class AddEnchats extends JavaPlugin implements Listener {
     private final Map<UUID, ItemStack> undo = new ConcurrentHashMap<>();
+    private final Map<UUID, ItemStack[]> armorUndo = new ConcurrentHashMap<>();
+    private final Map<UUID, List<Enchantment>> visibleEnchants = new ConcurrentHashMap<>();
+    private final Map<UUID, List<Enchantment>> editorEnchants = new ConcurrentHashMap<>();
+    private final Set<UUID> armorMode = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> editorMode = ConcurrentHashMap.newKeySet();
     private final Map<UUID, String> chatMode = new ConcurrentHashMap<>();
     private final Map<UUID, Enchantment> selected = new ConcurrentHashMap<>();
     private final Map<UUID, TrimPattern> selectedPattern = new ConcurrentHashMap<>();
@@ -69,6 +74,7 @@ public final class AddEnchats extends JavaPlugin implements Listener {
         inv.setItem(12, icon(Material.NETHERITE_CHESTPLATE, "Full Armor Enchant", "Apply selected enchant to equipped armor"));
         inv.setItem(14, icon(Material.NETHER_STAR, "Enchantment Presets", "OP Sword, God Armor, God Pickaxe"));
         inv.setItem(16, icon(Material.NAME_TAG, "Item Customizer", "Set display name and lore"));
+        inv.setItem(18, icon(Material.WRITABLE_BOOK, "Enchantment Editor", "Upgrade, downgrade or remove enchants"));
         inv.setItem(28, icon(Material.SMITHING_TABLE, "Armor Trim Manager", "Patterns + materials"));
         inv.setItem(30, icon(Material.COMPASS, "Search Enchantments", "Search by name in chat"));
         inv.setItem(32, icon(Material.GLOWSTONE_DUST, "Glint Controller", "Toggle visual enchantment glow"));
@@ -80,13 +86,16 @@ public final class AddEnchats extends JavaPlugin implements Listener {
         Inventory inv = Bukkit.createInventory(new Menu("enchants"), 54, Component.text(ChatColor.BLACK + "Choose Enchantment"));
         List<Enchantment> list = new ArrayList<>(); Bukkit.getRegistry(Enchantment.class).forEach(list::add);
         list.sort(Comparator.comparing(e -> e.getKey().getKey()));
+        List<Enchantment> shown = new ArrayList<>();
         int slot=0;
         for (Enchantment e : list) {
             String n=e.getKey().getKey();
             if (!filter.isBlank() && !n.toLowerCase(Locale.ROOT).contains(filter.toLowerCase(Locale.ROOT))) continue;
             if(slot>=45) break;
             inv.setItem(slot++, icon(Material.ENCHANTED_BOOK, pretty(n), "Click to choose level", "Current max: " + e.getMaxLevel()));
+            shown.add(e);
         }
+        visibleEnchants.put(p.getUniqueId(), shown);
         inv.setItem(49, icon(Material.ANVIL, "Custom Level", "Enter a level in chat (1-1000)"));
         inv.setItem(53, icon(Material.ARROW, "Back", "Return"));
         p.openInventory(inv);
@@ -118,10 +127,13 @@ public final class AddEnchats extends JavaPlugin implements Listener {
     private void openEditor(Player p) {
         Inventory inv=Bukkit.createInventory(new Menu("editor"),54,Component.text(ChatColor.BLACK+"Enchantment Editor"));
         ItemStack item=p.getInventory().getItemInMainHand(); int i=0;
+        List<Enchantment> shown = new ArrayList<>();
         for(Enchantment e:item.getEnchantments().keySet()){
             if(i>=45)break;
-            inv.setItem(i++,icon(Material.ENCHANTED_BOOK,pretty(e.getKey().getKey()),"Current level: "+item.getEnchantmentLevel(e),"Click to remove"));
+            inv.setItem(i++,icon(Material.ENCHANTED_BOOK,pretty(e.getKey().getKey()),"Current level: "+item.getEnchantmentLevel(e),"Left-click: change level","Right-click: remove"));
+            shown.add(e);
         }
+        editorEnchants.put(p.getUniqueId(), shown);
         inv.setItem(53,icon(Material.ARROW,"Back","Return")); p.openInventory(inv);
     }
     private void openPresets(Player p) {
@@ -138,12 +150,14 @@ public final class AddEnchats extends JavaPlugin implements Listener {
         inv.setItem(22,icon(Material.ARROW,"Back","Return")); p.openInventory(inv);
     }
     private void snapshot(Player p, String action) {
-        ItemStack old=p.getInventory().getItemInMainHand().clone(); undo.put(p.getUniqueId(),old);
+        ItemStack old=p.getInventory().getItemInMainHand().clone(); undo.put(p.getUniqueId(),old); armorUndo.remove(p.getUniqueId());
         List<String> h=history.computeIfAbsent(p.getUniqueId(),k->new ArrayList<>());
         h.add(0, LocalDateTime.now().toString().substring(0,19)+" - "+action); if(h.size()>18)h.remove(h.size()-1);
         try { Files.createDirectories(getDataFolder().toPath()); Files.writeString(getDataFolder().toPath().resolve("history.log"),p.getName()+" | "+action+System.lineSeparator(),StandardOpenOption.CREATE,StandardOpenOption.APPEND); } catch(IOException ex){getLogger().log(Level.WARNING,"History log failed",ex);}
     }
     private void doUndo(Player p) {
+        ItemStack[] oldArmor=armorUndo.remove(p.getUniqueId());
+        if(oldArmor!=null){p.getInventory().setArmorContents(oldArmor);p.sendMessage(prefix+ChatColor.GREEN+"Armor set change reverted.");return;}
         ItemStack old=undo.remove(p.getUniqueId());
         if(old==null){p.sendMessage(prefix+ChatColor.RED+"Undo history available nahi.");return;}
         p.getInventory().setItemInMainHand(old); p.sendMessage(prefix+ChatColor.GREEN+"Last held-item change reverted.");
@@ -182,9 +196,10 @@ public final class AddEnchats extends JavaPlugin implements Listener {
             case "main" -> {
                 switch(slot){
                     case 10 -> openEnchant(p,"");
-                    case 12 -> {Enchantment eff=Enchantment.getByKey(NamespacedKey.minecraft("protection")); if(eff!=null){for(ItemStack a:p.getInventory().getArmorContents())if(a!=null&&!a.getType().isAir()){snapshot(p,"Full armor enchant");a.addUnsafeEnchantment(eff,4);}p.sendMessage(prefix+"Protection IV full armor par apply kiya.");}}
+                    case 12 -> {armorMode.add(p.getUniqueId());openEnchant(p,"");p.sendMessage(prefix+"Select enchantment and level for full armor.");}
                     case 14 -> openPresets(p);
-                    case 16 -> {chatMode.put(p.getUniqueId(),"name");p.closeInventory();p.sendMessage(prefix+"Chat mein item ka naya naam likho. Cancel ke liye 'cancel'.");}
+                    case 16 -> {chatMode.put(p.getUniqueId(),"name");p.closeInventory();p.sendMessage(prefix+"Item name chat mein likho.");}
+                    case 18 -> openEditor(p);
                     case 28 -> openTrimPatterns(p);
                     case 30 -> {chatMode.put(p.getUniqueId(),"search");p.closeInventory();p.sendMessage(prefix+"Enchantment search term chat mein likho.");}
                     case 32 -> {ItemStack it=p.getInventory().getItemInMainHand();snapshot(p,"Toggle glint");ItemMeta m=it.getItemMeta();m.setEnchantmentGlintOverride(!Boolean.TRUE.equals(m.getEnchantmentGlintOverride()));it.setItemMeta(m);p.sendMessage(prefix+"Glint: "+m.getEnchantmentGlintOverride());}
@@ -195,14 +210,14 @@ public final class AddEnchats extends JavaPlugin implements Listener {
             case "enchants" -> {
                 if(slot==53){openMain(p);return;}
                 if(slot==49){chatMode.put(p.getUniqueId(),"level");p.closeInventory();p.sendMessage(prefix+"Custom level 1-1000 likho.");return;}
-                List<Enchantment> list=new ArrayList<>();Bukkit.getRegistry(Enchantment.class).forEach(list::add);list.sort(Comparator.comparing(a->a.getKey().getKey()));
+                List<Enchantment> list=visibleEnchants.getOrDefault(p.getUniqueId(),List.of());
                 if(slot<list.size())openLevels(p,list.get(slot));
             }
             case "levels" -> {
                 if(slot==22){openEnchant(p,"");return;}
                 Enchantment en=selected.get(p.getUniqueId());if(en==null)return;
                 if(slot==13){chatMode.put(p.getUniqueId(),"level");p.closeInventory();p.sendMessage(prefix+"Custom level 1-1000 likho.");return;}
-                if(slot<10)applyEnchant(p,en,slot+1);
+                if(slot<10){applyEnchant(p,en,slot+1);if(editorMode.remove(p.getUniqueId())){openEditor(p);return;}}
                 p.closeInventory();
             }
             case "patterns" -> {
@@ -222,8 +237,8 @@ public final class AddEnchats extends JavaPlugin implements Listener {
             case "presets" -> {if(slot==10)applyPreset(p,"sword");if(slot==13)applyPreset(p,"armor");if(slot==16)applyPreset(p,"pickaxe");if(slot==22)openMain(p);}
             case "editor" -> {
                 if(slot==53){openMain(p);return;}
-                List<Enchantment> es=new ArrayList<>(p.getInventory().getItemInMainHand().getEnchantments().keySet());
-                if(slot<es.size()){Enchantment en=es.get(slot);snapshot(p,"Remove enchant "+en.getKey());ItemStack it=p.getInventory().getItemInMainHand();it.removeEnchantment(en);p.sendMessage(prefix+"Removed "+pretty(en.getKey().getKey()));openEditor(p);}
+                List<Enchantment> es=editorEnchants.getOrDefault(p.getUniqueId(),List.of());
+                if(slot<es.size()){Enchantment en=es.get(slot);if(e.isRightClick()){snapshot(p,"Remove enchant "+en.getKey());ItemStack it=p.getInventory().getItemInMainHand();it.removeEnchantment(en);p.getInventory().setItemInMainHand(it);p.sendMessage(prefix+"Removed "+pretty(en.getKey().getKey()));openEditor(p);}else{editorMode.add(p.getUniqueId());openLevels(p,en);}}
             }
             case "history" -> {if(slot==22)openMain(p);}
         }
