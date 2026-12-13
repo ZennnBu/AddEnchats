@@ -136,6 +136,13 @@ public final class AddEnchats extends JavaPlugin implements Listener {
         editorEnchants.put(p.getUniqueId(), shown);
         inv.setItem(53,icon(Material.ARROW,"Back","Return")); p.openInventory(inv);
     }
+    private void openCustomizer(Player p) {
+        Inventory inv=Bukkit.createInventory(new Menu("customizer"),27,Component.text(ChatColor.BLACK+"Item Customizer"));
+        inv.setItem(10,icon(Material.NAME_TAG,"Set Display Name","Enter name in chat; & color codes supported"));
+        inv.setItem(13,icon(Material.WRITABLE_BOOK,"Add Lore Line","Add a lore line in chat"));
+        inv.setItem(16,icon(Material.BARRIER,"Clear Lore","Remove all lore lines"));
+        inv.setItem(22,icon(Material.ARROW,"Back","Return")); p.openInventory(inv);
+    }
     private void openPresets(Player p) {
         Inventory inv=Bukkit.createInventory(new Menu("presets"),27,Component.text(ChatColor.BLACK+"Enchantment Presets"));
         inv.setItem(10,icon(Material.NETHERITE_SWORD,"OP Sword","Sharpness V, Looting III, Unbreaking III, Mending"));
@@ -155,6 +162,13 @@ public final class AddEnchats extends JavaPlugin implements Listener {
         h.add(0, LocalDateTime.now().toString().substring(0,19)+" - "+action); if(h.size()>18)h.remove(h.size()-1);
         try { Files.createDirectories(getDataFolder().toPath()); Files.writeString(getDataFolder().toPath().resolve("history.log"),p.getName()+" | "+action+System.lineSeparator(),StandardOpenOption.CREATE,StandardOpenOption.APPEND); } catch(IOException ex){getLogger().log(Level.WARNING,"History log failed",ex);}
     }
+    private void snapshotArmor(Player p, String action) {
+        ItemStack[] old=p.getInventory().getArmorContents();
+        armorUndo.put(p.getUniqueId(),Arrays.stream(old).map(it -> it==null?null:it.clone()).toArray(ItemStack[]::new));
+        undo.remove(p.getUniqueId());
+        List<String> h=history.computeIfAbsent(p.getUniqueId(),k->new ArrayList<>());
+        h.add(0,LocalDateTime.now().toString().substring(0,19)+" - "+action); if(h.size()>18)h.remove(h.size()-1);
+    }
     private void doUndo(Player p) {
         ItemStack[] oldArmor=armorUndo.remove(p.getUniqueId());
         if(oldArmor!=null){p.getInventory().setArmorContents(oldArmor);p.sendMessage(prefix+ChatColor.GREEN+"Armor set change reverted.");return;}
@@ -164,11 +178,21 @@ public final class AddEnchats extends JavaPlugin implements Listener {
     }
     private void applyEnchant(Player p, Enchantment e, int level) {
         ItemStack item=p.getInventory().getItemInMainHand();
-        if(item.getType().isAir())return;
-        snapshot(p,"Enchant "+e.getKey().getKey()+" "+level);
-        item.addUnsafeEnchantment(e,Math.max(1,Math.min(1000,level)));
-        p.getInventory().setItemInMainHand(item); p.playSound(p.getLocation(),Sound.BLOCK_ENCHANTMENT_TABLE_USE,1f,1.2f);
-        p.sendMessage(prefix+ChatColor.GREEN+pretty(e.getKey().getKey())+" "+level+" applied.");
+        int safeLevel=Math.max(1,Math.min(1000,level));
+        if(armorMode.remove(p.getUniqueId())) {
+            snapshotArmor(p,"Full armor enchant "+e.getKey().getKey()+" "+safeLevel);
+            ItemStack[] armor=p.getInventory().getArmorContents();
+            for(ItemStack piece:armor) if(piece!=null&&!piece.getType().isAir()) piece.addUnsafeEnchantment(e,safeLevel);
+            p.getInventory().setArmorContents(armor);
+            p.sendMessage(prefix+ChatColor.GREEN+pretty(e.getKey().getKey())+" "+safeLevel+" full armor par apply.");
+        } else {
+            if(item.getType().isAir())return;
+            snapshot(p,"Enchant "+e.getKey().getKey()+" "+safeLevel);
+            item.addUnsafeEnchantment(e,safeLevel);
+            p.getInventory().setItemInMainHand(item);
+            p.sendMessage(prefix+ChatColor.GREEN+pretty(e.getKey().getKey())+" "+safeLevel+" applied.");
+        }
+        p.playSound(p.getLocation(),Sound.BLOCK_ENCHANTMENT_TABLE_USE,1f,1.2f);
     }
     private void applyPreset(Player p, String type) {
         ItemStack item=p.getInventory().getItemInMainHand(); if(item.getType().isAir())return;
@@ -198,7 +222,7 @@ public final class AddEnchats extends JavaPlugin implements Listener {
                     case 10 -> openEnchant(p,"");
                     case 12 -> {armorMode.add(p.getUniqueId());openEnchant(p,"");p.sendMessage(prefix+"Select enchantment and level for full armor.");}
                     case 14 -> openPresets(p);
-                    case 16 -> {chatMode.put(p.getUniqueId(),"name");p.closeInventory();p.sendMessage(prefix+"Item name chat mein likho.");}
+                    case 16 -> openCustomizer(p);
                     case 18 -> openEditor(p);
                     case 28 -> openTrimPatterns(p);
                     case 30 -> {chatMode.put(p.getUniqueId(),"search");p.closeInventory();p.sendMessage(prefix+"Enchantment search term chat mein likho.");}
@@ -240,6 +264,12 @@ public final class AddEnchats extends JavaPlugin implements Listener {
                 List<Enchantment> es=editorEnchants.getOrDefault(p.getUniqueId(),List.of());
                 if(slot<es.size()){Enchantment en=es.get(slot);if(e.isRightClick()){snapshot(p,"Remove enchant "+en.getKey());ItemStack it=p.getInventory().getItemInMainHand();it.removeEnchantment(en);p.getInventory().setItemInMainHand(it);p.sendMessage(prefix+"Removed "+pretty(en.getKey().getKey()));openEditor(p);}else{editorMode.add(p.getUniqueId());openLevels(p,en);}}
             }
+            case "customizer" -> {
+                if(slot==10){chatMode.put(p.getUniqueId(),"name");p.closeInventory();p.sendMessage(prefix+"Item name chat mein likho.");}
+                if(slot==13){chatMode.put(p.getUniqueId(),"lore");p.closeInventory();p.sendMessage(prefix+"Lore line chat mein likho.");}
+                if(slot==16){ItemStack it=p.getInventory().getItemInMainHand();if(!it.getType().isAir()){snapshot(p,"Clear item lore");ItemMeta m=it.getItemMeta();m.lore(null);it.setItemMeta(m);p.sendMessage(prefix+"Lore cleared.");}openCustomizer(p);}
+                if(slot==22)openMain(p);
+            }
             case "history" -> {if(slot==22)openMain(p);}
         }
     }
@@ -250,6 +280,7 @@ public final class AddEnchats extends JavaPlugin implements Listener {
             if(mode.equals("search")){openEnchant(p,msg);return;}
             if(mode.equals("level")){try{int level=Integer.parseInt(msg);Enchantment en=selected.get(p.getUniqueId());if(en!=null)applyEnchant(p,en,level);else p.sendMessage(prefix+"Pehle enchantment select karo.");}catch(NumberFormatException ex){p.sendMessage(prefix+"Valid number 1-1000 do.");}return;}
             if(mode.equals("name")){ItemStack it=p.getInventory().getItemInMainHand();if(it.getType().isAir())return;snapshot(p,"Rename item");ItemMeta meta=it.getItemMeta();meta.displayName(Component.text(ChatColor.translateAlternateColorCodes('&',msg)));it.setItemMeta(meta);p.sendMessage(prefix+"Item renamed.");}
+            if(mode.equals("lore")){ItemStack it=p.getInventory().getItemInMainHand();if(it.getType().isAir())return;snapshot(p,"Add lore line");ItemMeta meta=it.getItemMeta();List<Component> lore=meta.lore()==null?new ArrayList<>():new ArrayList<>(meta.lore());lore.add(Component.text(ChatColor.translateAlternateColorCodes('&',msg)));meta.lore(lore);it.setItemMeta(meta);p.sendMessage(prefix+"Lore line added.");}
         });
     }
     private record Menu(String page) implements InventoryHolder { public Inventory getInventory(){return null;} }
