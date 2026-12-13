@@ -76,7 +76,7 @@ public final class AddEnchats extends JavaPlugin implements Listener {
         inv.setItem(14, icon(Material.NETHER_STAR, "Enchantment Presets", "OP Sword, God Armor, God Pickaxe"));
         inv.setItem(16, icon(Material.NAME_TAG, "Item Customizer", "Set display name and lore"));
         inv.setItem(18, icon(Material.WRITABLE_BOOK, "Enchantment Editor", "Upgrade, downgrade or remove enchants"));
-        inv.setItem(20, icon(Material.COPY, "Enchantment Copy/Paste", "Copy enchants from held item", "Paste onto another held item"));
+        inv.setItem(20, icon(Material.WRITABLE_BOOK, "Enchantment Copy/Paste", "Copy enchants from held item", "Paste onto another held item"));
         inv.setItem(28, icon(Material.SMITHING_TABLE, "Armor Trim Manager", "Patterns + materials"));
         inv.setItem(30, icon(Material.COMPASS, "Search Enchantments", "Search by name in chat"));
         inv.setItem(32, icon(Material.GLOWSTONE_DUST, "Glint Controller", "Toggle visual enchantment glow"));
