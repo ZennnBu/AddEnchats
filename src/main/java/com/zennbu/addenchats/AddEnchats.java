@@ -11,6 +11,8 @@ import org.bukkit.inventory.*;
 import org.bukkit.inventory.meta.*;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.meta.trim.ArmorTrim;
+import org.bukkit.inventory.meta.trim.TrimPattern;
+import org.bukkit.inventory.meta.trim.TrimMaterial;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.IOException;
@@ -30,7 +32,6 @@ public final class AddEnchats extends JavaPlugin implements Listener {
     private final String prefix = ChatColor.GOLD + "AddEnchats " + ChatColor.DARK_GRAY + "» " + ChatColor.GRAY;
 
     @Override public void onEnable() {
-        saveDefaultConfig();
         getServer().getPluginManager().registerEvents(this, this);
         Objects.requireNonNull(getCommand("adc")).setExecutor((sender, command, label, args) -> {
             if (!(sender instanceof Player p)) { sender.sendMessage("Players only."); return true; }
