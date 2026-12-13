@@ -34,6 +34,7 @@ public final class AddEnchats extends JavaPlugin implements Listener {
     private final Map<UUID, TrimPattern> selectedPattern = new ConcurrentHashMap<>();
     private final Map<UUID, String> search = new ConcurrentHashMap<>();
     private final Map<UUID, List<String>> history = new ConcurrentHashMap<>();
+    private final Map<UUID, Map<Enchantment, Integer>> copiedEnchants = new ConcurrentHashMap<>();
     private final String prefix = ChatColor.GOLD + "AddEnchats " + ChatColor.DARK_GRAY + "» " + ChatColor.GRAY;
 
     @Override public void onEnable() {
@@ -75,6 +76,7 @@ public final class AddEnchats extends JavaPlugin implements Listener {
         inv.setItem(14, icon(Material.NETHER_STAR, "Enchantment Presets", "OP Sword, God Armor, God Pickaxe"));
         inv.setItem(16, icon(Material.NAME_TAG, "Item Customizer", "Set display name and lore"));
         inv.setItem(18, icon(Material.WRITABLE_BOOK, "Enchantment Editor", "Upgrade, downgrade or remove enchants"));
+        inv.setItem(20, icon(Material.COPY, "Enchantment Copy/Paste", "Copy enchants from held item", "Paste onto another held item"));
         inv.setItem(28, icon(Material.SMITHING_TABLE, "Armor Trim Manager", "Patterns + materials"));
         inv.setItem(30, icon(Material.COMPASS, "Search Enchantments", "Search by name in chat"));
         inv.setItem(32, icon(Material.GLOWSTONE_DUST, "Glint Controller", "Toggle visual enchantment glow"));
@@ -135,6 +137,15 @@ public final class AddEnchats extends JavaPlugin implements Listener {
         }
         editorEnchants.put(p.getUniqueId(), shown);
         inv.setItem(53,icon(Material.ARROW,"Back","Return")); p.openInventory(inv);
+    }
+    private void openEnchantCopyMenu(Player p) {
+        Inventory inv=Bukkit.createInventory(new Menu("copy"),27,Component.text(ChatColor.BLACK+"Enchantment Copy / Paste"));
+        Map<Enchantment,Integer> saved=copiedEnchants.get(p.getUniqueId());
+        inv.setItem(10,icon(Material.WRITABLE_BOOK,"Copy Enchantments","Copy all enchants from held item"));
+        inv.setItem(13,icon(Material.ENCHANTED_BOOK,"Paste Enchantments","Merge copied enchants onto held item", "Saved: "+(saved==null?0:saved.size())));
+        inv.setItem(16,icon(Material.BARRIER,"Clear Clipboard","Delete copied enchantments"));
+        inv.setItem(22,icon(Material.ARROW,"Back","Return to main menu"));
+        p.openInventory(inv);
     }
     private void openCustomizer(Player p) {
         Inventory inv=Bukkit.createInventory(new Menu("customizer"),27,Component.text(ChatColor.BLACK+"Item Customizer"));
@@ -223,7 +234,7 @@ public final class AddEnchats extends JavaPlugin implements Listener {
                     case 12 -> {armorMode.add(p.getUniqueId());openEnchant(p,"");p.sendMessage(prefix+"Select enchantment and level for full armor.");}
                     case 14 -> openPresets(p);
                     case 16 -> openCustomizer(p);
-                    case 18 -> openEditor(p);
+                    case 18 -> openEditor(p);\n                    case 20 -> openEnchantCopyMenu(p);
                     case 28 -> openTrimPatterns(p);
                     case 30 -> {chatMode.put(p.getUniqueId(),"search");p.closeInventory();p.sendMessage(prefix+"Enchantment search term chat mein likho.");}
                     case 32 -> {ItemStack it=p.getInventory().getItemInMainHand();snapshot(p,"Toggle glint");ItemMeta m=it.getItemMeta();m.setEnchantmentGlintOverride(!Boolean.TRUE.equals(m.getEnchantmentGlintOverride()));it.setItemMeta(m);p.sendMessage(prefix+"Glint: "+m.getEnchantmentGlintOverride());}
@@ -263,6 +274,31 @@ public final class AddEnchats extends JavaPlugin implements Listener {
                 if(slot==53){openMain(p);return;}
                 List<Enchantment> es=editorEnchants.getOrDefault(p.getUniqueId(),List.of());
                 if(slot<es.size()){Enchantment en=es.get(slot);if(e.isRightClick()){snapshot(p,"Remove enchant "+en.getKey());ItemStack it=p.getInventory().getItemInMainHand();it.removeEnchantment(en);p.getInventory().setItemInMainHand(it);p.sendMessage(prefix+"Removed "+pretty(en.getKey().getKey()));openEditor(p);}else{editorMode.add(p.getUniqueId());openLevels(p,en);}}
+            }
+            case "copy" -> {
+                if(slot==10) {
+                    ItemStack source=p.getInventory().getItemInMainHand();
+                    if(source.getType().isAir()){p.sendMessage(prefix+ChatColor.RED+"Pehle enchanted item pakdo.");return;}
+                    Map<Enchantment,Integer> enchants=new HashMap<>(source.getEnchantments());
+                    if(enchants.isEmpty()){p.sendMessage(prefix+ChatColor.RED+"Is item par koi enchantment nahi hai.");return;}
+                    copiedEnchants.put(p.getUniqueId(),enchants);
+                    p.sendMessage(prefix+ChatColor.GREEN+enchants.size()+" enchantment(s) clipboard mein copy ho gaye.");
+                    openEnchantCopyMenu(p);
+                }
+                if(slot==13) {
+                    ItemStack target=p.getInventory().getItemInMainHand();
+                    Map<Enchantment,Integer> saved=copiedEnchants.get(p.getUniqueId());
+                    if(target.getType().isAir()){p.sendMessage(prefix+ChatColor.RED+"Pehle target item pakdo.");return;}
+                    if(saved==null||saved.isEmpty()){p.sendMessage(prefix+ChatColor.RED+"Clipboard empty hai. Pehle copy karo.");return;}
+                    snapshot(p,"Paste "+saved.size()+" copied enchantments");
+                    for(Map.Entry<Enchantment,Integer> entry:saved.entrySet())target.addUnsafeEnchantment(entry.getKey(),entry.getValue());
+                    p.getInventory().setItemInMainHand(target);
+                    p.sendMessage(prefix+ChatColor.GREEN+saved.size()+" enchantment(s) target item par paste ho gaye.");
+                    p.playSound(p.getLocation(),Sound.BLOCK_ENCHANTMENT_TABLE_USE,1f,1.2f);
+                    openEnchantCopyMenu(p);
+                }
+                if(slot==16){copiedEnchants.remove(p.getUniqueId());p.sendMessage(prefix+"Clipboard cleared.");openEnchantCopyMenu(p);}
+                if(slot==22)openMain(p);
             }
             case "customizer" -> {
                 if(slot==10){chatMode.put(p.getUniqueId(),"name");p.closeInventory();p.sendMessage(prefix+"Item name chat mein likho.");}
